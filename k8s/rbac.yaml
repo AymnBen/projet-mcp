@@ -1,0 +1,81 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mcp-k8s-read
+  namespace: default
+
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mcp-k8s-write
+  namespace: default
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: mcp-read-role
+  namespace: default
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "events"]
+    verbs: ["get", "list"]
+
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+
+  - apiGroups: ["apps"]
+    resources: ["deployments", "replicasets"]
+    verbs: ["get", "list"]
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: mcp-write-role
+  namespace: default
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames: ["bc-api"]
+    verbs: ["patch", "update"]
+
+  - apiGroups: ["apps"]
+    resources: ["deployments/scale"]
+    resourceNames: ["bc-api"]
+    verbs: ["patch"]
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: mcp-read-binding
+  namespace: default
+subjects:
+  - kind: ServiceAccount
+    name: mcp-k8s-read
+    namespace: default
+  - kind: ServiceAccount
+    name: mcp-k8s-write
+    namespace: default
+roleRef:
+  kind: Role
+  name: mcp-read-role
+  apiGroup: rbac.authorization.k8s.io
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: mcp-write-binding
+  namespace: default
+subjects:
+  - kind: ServiceAccount
+    name: mcp-k8s-write
+    namespace: default
+roleRef:
+  kind: Role
+  name: mcp-write-role
+  apiGroup: rbac.authorization.k8s.io

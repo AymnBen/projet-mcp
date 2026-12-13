@@ -1,0 +1,12 @@
+.venv/
+.git/
+.env
+.env.*
+__pycache__/
+.pytest_cache/
+logs/
+*.log
+*.pyc
+kubeconfig
+*.pem
+*.key

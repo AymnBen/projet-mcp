@@ -1,0 +1,20 @@
+from mcp.server import MCPServer
+from mcp.types import ToolAnnotations
+
+if __package__:
+    from . import k8s_client
+else:
+    import k8s_client
+
+
+mcp = MCPServer("Kubernetes MCP Server")
+
+
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=True))
+def list_pods(namespace: str = "default") -> list[dict[str, str]]:
+    """Liste les pods d'un namespace Kubernetes avec leur phase."""
+    return k8s_client.list_pods(namespace)
+
+
+if __name__ == "__main__":
+    mcp.run(transport="stdio")

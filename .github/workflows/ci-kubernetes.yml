@@ -1,0 +1,49 @@
+name: MCP Kubernetes CI
+
+on:
+  push:
+    branches:
+      - main
+      - feature/kubernetes
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-build:
+
+    runs-on: ubuntu-latest
+
+    steps:
+
+      - name: Recuperation du code
+        uses: actions/checkout@v4
+
+      - name: Installation UV
+        uses: astral-sh/setup-uv@v7
+
+      - name: Installation Python
+        run: uv python install 3.12
+
+      - name: Installation des dependances
+        run: uv sync --locked --python 3.12
+
+      - name: Tests automatises
+        run: uv run python -m pytest tests/test_kubernetes.py -v
+
+      - name: Construction Docker
+        run: |
+          docker build \
+            -t mcp-kubernetes:1.0 \
+            -f mcp_kubernetes/Dockerfile .
+
+      - name: Verification du conteneur
+        run: |
+          docker run --rm mcp-kubernetes:1.0 \
+            python -c "from mcp_kubernetes.server import mcp; print('MCP Docker OK')"
