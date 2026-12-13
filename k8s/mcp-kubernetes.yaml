@@ -1,0 +1,68 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mcp-kubernetes-read
+  namespace: default
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mcp-kubernetes-read
+  template:
+    metadata:
+      labels:
+        app: mcp-kubernetes-read
+    spec:
+      serviceAccountName: mcp-k8s-read
+      containers:
+        - name: mcp
+          image: mcp-kubernetes:1.1
+          imagePullPolicy: Never
+          env:
+            - name: MCP_TRANSPORT
+              value: "streamable-http"
+            - name: MCP_K8S_ROLE
+              value: "read"
+          ports:
+            - containerPort: 8000
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mcp-kubernetes-write
+  namespace: default
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mcp-kubernetes-write
+  template:
+    metadata:
+      labels:
+        app: mcp-kubernetes-write
+    spec:
+      serviceAccountName: mcp-k8s-write
+      containers:
+        - name: mcp
+          image: mcp-kubernetes:1.1
+          imagePullPolicy: Never
+          env:
+            - name: MCP_TRANSPORT
+              value: "streamable-http"
+            - name: MCP_K8S_ROLE
+              value: "write"
+          ports:
+            - containerPort: 8000
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]

@@ -1,5 +1,6 @@
 from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
+import os
 
 if __package__:
     from . import k8s_client
@@ -126,4 +127,39 @@ def rollback(
 
 
 if __name__ == "__main__":
-    mcp.run(transport="stdio")
+
+    transport = os.getenv("MCP_TRANSPORT", "stdio")
+    role = os.getenv("MCP_K8S_ROLE", "local")
+
+    if role == "read":
+        for tool in [
+            "scale_deployment",
+            "restart_rollout",
+            "rollback"
+        ]:
+            mcp.remove_tool(tool)
+
+    elif role == "write":
+        for tool in [
+            "list_pods",
+            "describe_deployment",
+            "get_logs",
+            "get_events"
+        ]:
+            mcp.remove_tool(tool)
+
+    elif transport != "stdio":
+        raise RuntimeError("Role MCP invalide")
+
+    if transport == "streamable-http":
+
+        mcp.run(
+            transport="streamable-http",
+            host="127.0.0.1",
+            port=8000,
+            json_response=True,
+            stateless_http=True
+        )
+
+    else:
+        mcp.run(transport="stdio")

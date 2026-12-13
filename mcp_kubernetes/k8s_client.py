@@ -15,6 +15,29 @@ def get_clients(access_level="read"):
     if access_level not in ("read", "write"):
         raise ValueError("Niveau d'acces invalide")
 
+        # Connexion depuis un pod Kubernetes
+    if os.getenv("KUBERNETES_SERVICE_HOST"):
+
+        role = os.getenv("MCP_K8S_ROLE")
+
+        if role != access_level:
+            raise PermissionError(
+                "Niveau d'acces non autorise"
+            )
+
+        configuration = client.Configuration()
+
+        config.load_incluster_config(
+            client_configuration=configuration
+        )
+
+        api_client = client.ApiClient(configuration)
+
+        return (
+            client.CoreV1Api(api_client),
+            client.AppsV1Api(api_client)
+        )
+
     token = os.getenv(
         f"K8S_{access_level.upper()}_TOKEN"
     )
