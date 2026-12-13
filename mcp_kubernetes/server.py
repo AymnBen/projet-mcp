@@ -1,6 +1,10 @@
 from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 import os
+import secrets
+import uvicorn
+
+from starlette.responses import JSONResponse
 
 if __package__:
     from . import k8s_client
@@ -125,6 +129,39 @@ def rollback(
         namespace=namespace
     )
 
+class BearerAuthMiddleware:
+
+    def __init__(self, app, token):
+        self.app = app
+        self.token = token
+
+    async def __call__(self, scope, receive, send):
+
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        headers = dict(scope["headers"])
+
+        authorization = headers.get(
+            b"authorization", b""
+        )
+
+        expected = f"Bearer {self.token}".encode()
+
+        if not secrets.compare_digest(
+            authorization, expected
+        ):
+            response = JSONResponse(
+                {"error": "Unauthorized"},
+                status_code=401,
+                headers={"WWW-Authenticate": "Bearer"}
+            )
+
+            await response(scope, receive, send)
+            return
+
+        await self.app(scope, receive, send)
 
 if __name__ == "__main__":
 
@@ -153,12 +190,23 @@ if __name__ == "__main__":
 
     if transport == "streamable-http":
 
-        mcp.run(
-            transport="streamable-http",
+        token = os.getenv("MCP_AUTH_TOKEN")
+
+        if not token:
+            raise RuntimeError("MCP_AUTH_TOKEN manquant")
+
+        app = mcp.streamable_http_app(
             host="127.0.0.1",
-            port=8000,
             json_response=True,
             stateless_http=True
+        )
+
+        protected_app = BearerAuthMiddleware(app, token)
+
+        uvicorn.run(
+            protected_app,
+            host="127.0.0.1",
+            port=8000
         )
 
     else:

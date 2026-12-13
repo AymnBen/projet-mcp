@@ -1,68 +1,173 @@
+# ==========================================
+# MCP KUBERNETES - READ
+# ==========================================
+
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: mcp-kubernetes-read
   namespace: default
+
 spec:
   replicas: 1
+
+  strategy:
+    type: Recreate
+
   selector:
     matchLabels:
       app: mcp-kubernetes-read
+
   template:
     metadata:
       labels:
         app: mcp-kubernetes-read
+
     spec:
       serviceAccountName: mcp-k8s-read
+
+      initContainers:
+        - name: init-logs
+          image: mcp-kubernetes:1.3
+          imagePullPolicy: Never
+          command:
+            - sh
+            - -c
+            - "chmod 700 /app/logs && chown 1000:1000 /app/logs"
+
+          securityContext:
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+              add: ["CHOWN", "FOWNER"]
+
+          volumeMounts:
+            - name: audit-logs
+              mountPath: /app/logs
+
       containers:
         - name: mcp
-          image: mcp-kubernetes:1.1
+          image: mcp-kubernetes:1.3
           imagePullPolicy: Never
+
           env:
             - name: MCP_TRANSPORT
               value: "streamable-http"
+
             - name: MCP_K8S_ROLE
               value: "read"
+
+            - name: MCP_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: mcp-read-auth
+                  key: token
+
           ports:
             - containerPort: 8000
+
           securityContext:
             runAsNonRoot: true
             runAsUser: 1000
+            runAsGroup: 1000
             allowPrivilegeEscalation: false
             capabilities:
               drop: ["ALL"]
 
+          volumeMounts:
+            - name: audit-logs
+              mountPath: /app/logs
+
+      volumes:
+        - name: audit-logs
+          persistentVolumeClaim:
+            claimName: mcp-read-logs
+
 ---
+
+# ==========================================
+# MCP KUBERNETES - WRITE
+# ==========================================
+
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: mcp-kubernetes-write
   namespace: default
+
 spec:
   replicas: 1
+
+  strategy:
+    type: Recreate
+
   selector:
     matchLabels:
       app: mcp-kubernetes-write
+
   template:
     metadata:
       labels:
         app: mcp-kubernetes-write
+
     spec:
       serviceAccountName: mcp-k8s-write
-      containers:
-        - name: mcp
-          image: mcp-kubernetes:1.1
+
+      initContainers:
+        - name: init-logs
+          image: mcp-kubernetes:1.3
           imagePullPolicy: Never
-          env:
-            - name: MCP_TRANSPORT
-              value: "streamable-http"
-            - name: MCP_K8S_ROLE
-              value: "write"
-          ports:
-            - containerPort: 8000
+          command:
+            - sh
+            - -c
+            - "chmod 700 /app/logs && chown 1000:1000 /app/logs"
+
           securityContext:
-            runAsNonRoot: true
-            runAsUser: 1000
+            runAsUser: 0
             allowPrivilegeEscalation: false
             capabilities:
               drop: ["ALL"]
+              add: ["CHOWN", "FOWNER"]
+
+          volumeMounts:
+            - name: audit-logs
+              mountPath: /app/logs
+
+      containers:
+        - name: mcp
+          image: mcp-kubernetes:1.3
+          imagePullPolicy: Never
+
+          env:
+            - name: MCP_TRANSPORT
+              value: "streamable-http"
+
+            - name: MCP_K8S_ROLE
+              value: "write"
+
+            - name: MCP_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: mcp-write-auth
+                  key: token
+
+          ports:
+            - containerPort: 8000
+
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+
+          volumeMounts:
+            - name: audit-logs
+              mountPath: /app/logs
+
+      volumes:
+        - name: audit-logs
+          persistentVolumeClaim:
+            claimName: mcp-write-logs
