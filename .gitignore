@@ -7,3 +7,5 @@ __pycache__/
 kubeconfig
 
 logs/
+# MCP Inspector local configuration
+/inspector.json
