@@ -1,18 +1,25 @@
 ﻿FROM python:3.12-slim
 
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /bin/uv
+
 WORKDIR /app
 
-# Installe uv
-RUN pip install uv
+ENV PYTHONUNBUFFERED=1
+ENV UV_LINK_MODE=copy
+ENV PATH="/app/.venv/bin:$PATH"
 
-# Copie les fichiers de configuration
-COPY pyproject.toml ./
+COPY pyproject.toml uv.lock ./
 
-# Installe les dépendances directement dans le Python système de l'image
-RUN uv pip install --system -e .
+RUN uv sync --locked --no-dev --no-install-project
 
-# Copie le reste du code
-COPY mcp_minio/ ./mcp_minio/
+COPY mcp_minio/ mcp_minio/
 
-# Commande par défaut pour lancer le serveur
+RUN useradd --create-home mcpuser \
+    && mkdir -p /app/logs \
+    && chown -R mcpuser:mcpuser /app/logs
+
+USER mcpuser
+
+EXPOSE 8000
+
 CMD ["python", "-m", "mcp_minio.server"]

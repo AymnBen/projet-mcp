@@ -1,5 +1,8 @@
 ﻿import json
 import pytest
+import os
+from urllib.parse import urlparse, parse_qs
+from urllib.request import urlopen
 from mcp_minio.server import (
     list_buckets, list_objects, get_model_versions, 
     get_model_metadata, create_presigned_url, promote_model
@@ -36,10 +39,25 @@ def test_get_model_metadata():
     assert "classification" in data
 
 def test_create_presigned_url():
+
     result = create_presigned_url("v1", "info.json")
     data = json.loads(result)
+
     assert "presigned_url" in data
-    assert "localhost:9000" in data["presigned_url"]
+
+    url = urlparse(data["presigned_url"])
+
+    assert url.netloc == os.getenv("MINIO_ENDPOINT")
+    assert url.path == "/models/v1/info.json"
+
+    params = parse_qs(url.query)
+
+    assert "X-Amz-Signature" in params
+    assert params["X-Amz-Expires"] == ["3600"]
+
+    # Verifier que le lien fonctionne reellement
+    with urlopen(data["presigned_url"], timeout=10) as response:
+        assert response.status == 200
 
 def test_promote_model_dry_run():
     result = promote_model("v1", "v2-test", dry_run=True)
