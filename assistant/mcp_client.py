@@ -1,6 +1,9 @@
 """Client MCP pour les serveurs Kubernetes et MinIO."""
 
+import json
 import os
+import re
+
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -14,23 +17,15 @@ from assistant.config import BASE_DIR
 
 
 # ==========================================
-# CHARGEMENT DE LA CONFIGURATION
+# CONFIGURATION
 # ==========================================
 
 load_dotenv(BASE_DIR / ".env")
 
 
-# ==========================================
-# GESTION DES ERREURS
-# ==========================================
-
 class MCPClientError(RuntimeError):
     """Erreur de communication ou de securite MCP."""
 
-
-# ==========================================
-# CONFIGURATION DES SERVEURS MCP
-# ==========================================
 
 SERVERS = {
     "kubernetes_read": {
@@ -55,9 +50,152 @@ SERVERS = {
 # ==========================================
 
 ALLOWED_READ_TOOLS = {
-    "list_pods": {"namespace"},
-    "describe_deployment": {"name", "namespace"},
+
+    "kubernetes_read": {
+        "list_pods": {"namespace"},
+        "describe_deployment": {"name", "namespace"},
+    },
+
+    "minio": {
+        "list_buckets": set(),
+        "list_objects": {"bucket_name", "prefix"},
+        "get_model_versions": {"bucket_name"},
+        "get_model_metadata": {"version", "bucket_name"},
+    },
 }
+
+
+# Type de resultat attendu pour chaque outil
+
+EXPECTED_RESULT_TYPES = {
+    "list_pods": list,
+    "describe_deployment": dict,
+    "list_buckets": list,
+    "list_objects": list,
+    "get_model_versions": list,
+    "get_model_metadata": dict,
+}
+
+
+# ==========================================
+# NORMALISATION DES RESULTATS MCP
+# ==========================================
+
+def decode_json(value: Any) -> Any:
+    """Decode une chaine JSON lorsque cela est necessaire."""
+
+    if not isinstance(value, str):
+        return value
+
+    try:
+        return json.loads(value)
+
+    except json.JSONDecodeError:
+        raise MCPClientError(
+            "Le serveur a retourne un contenu JSON invalide."
+        ) from None
+
+
+def normalize_result(
+    result: Any,
+    tool_name: str
+) -> Any:
+    """Transforme une reponse MCP en donnees Python."""
+
+    # Erreur signalee directement par MCP
+
+    if result.is_error:
+        raise MCPClientError(
+            f"Erreur MCP pour l'outil {tool_name}."
+        )
+
+    # Priorite aux donnees structurees
+
+    structured = result.structured_content
+
+    if structured is not None:
+
+        data = structured
+
+        # Certains outils encapsulent leur resultat
+        # dans une propriete "result".
+
+        if (
+            isinstance(data, dict)
+            and set(data) == {"result"}
+        ):
+            data = data["result"]
+
+        data = decode_json(data)
+
+    else:
+
+        # Recuperation du contenu textuel
+
+        values = []
+
+        for block in result.content:
+
+            if getattr(block, "type", None) == "text":
+
+                values.append(
+                    decode_json(block.text)
+                )
+
+        if not values:
+
+            raise MCPClientError(
+                "Aucun resultat exploitable retourne."
+            )
+
+        if len(values) == 1:
+            data = values[0]
+
+        else:
+            data = values
+
+        # Compatibilite avec un seul pod
+        # retourne sous forme de bloc texte.
+
+        if (
+            tool_name == "list_pods"
+            and isinstance(data, dict)
+            and "error" not in data
+        ):
+            data = [data]
+
+    # Detection des erreurs metier
+
+    if isinstance(data, dict) and "error" in data:
+
+        raise MCPClientError(
+            f"Erreur metier retournee par {tool_name}."
+        )
+
+    if isinstance(data, list):
+
+        for item in data:
+
+            if isinstance(item, dict) and "error" in item:
+
+                raise MCPClientError(
+                    f"Erreur metier retournee par {tool_name}."
+                )
+
+    # Verification du type de resultat
+
+    expected_type = EXPECTED_RESULT_TYPES.get(tool_name)
+
+    if expected_type is not None:
+
+        if not isinstance(data, expected_type):
+
+            raise MCPClientError(
+                f"Format de resultat inattendu "
+                f"pour {tool_name}."
+            )
+
+    return data
 
 
 # ==========================================
@@ -70,6 +208,7 @@ class MCPClient:
     def __init__(self, server_name: str):
 
         if server_name not in SERVERS:
+
             raise MCPClientError(
                 f"Serveur MCP inconnu : {server_name}"
             )
@@ -82,16 +221,16 @@ class MCPClient:
         self.token_env = config["token_env"]
 
     # ======================================
-    # CONNEXION AU SERVEUR MCP
+    # CONNEXION AUTHENTIFIEE
     # ======================================
 
     @asynccontextmanager
     async def _connection(self):
-        """Etablit une connexion MCP authentifiee."""
 
         token = os.getenv(self.token_env)
 
         if not token or not token.strip():
+
             raise MCPClientError(
                 f"Variable manquante : {self.token_env}"
             )
@@ -101,13 +240,17 @@ class MCPClient:
         }
 
         async with httpx2.AsyncClient(
+
             headers=headers,
+
             timeout=httpx2.Timeout(
                 30.0,
                 read=60.0
             ),
+
             trust_env=False,
             follow_redirects=False
+
         ) as http_client:
 
             transport = streamable_http_client(
@@ -116,14 +259,14 @@ class MCPClient:
             )
 
             async with Client(transport) as client:
+
                 yield client
 
     # ======================================
-    # DECOUVERTE DYNAMIQUE DES OUTILS
+    # DECOUVERTE DES OUTILS
     # ======================================
 
     async def list_tools(self) -> list[dict[str, Any]]:
-        """Recupere les outils disponibles sur le serveur."""
 
         tools = []
         cursor = None
@@ -136,8 +279,11 @@ class MCPClient:
                 while True:
 
                     if cursor is None:
+
                         result = await client.list_tools()
+
                     else:
+
                         result = await client.list_tools(
                             cursor=cursor
                         )
@@ -148,7 +294,11 @@ class MCPClient:
                             "server": self.server_name,
                             "name": tool.name,
                             "description": tool.description or "",
-                            "input_schema": tool.input_schema
+                            "input_schema": tool.input_schema,
+                            "allowed": tool.name in
+                            ALLOWED_READ_TOOLS.get(
+                                self.server_name, {}
+                            )
                         })
 
                     cursor = result.next_cursor
@@ -157,6 +307,7 @@ class MCPClient:
                         break
 
                     if cursor in seen_cursors:
+
                         raise MCPClientError(
                             "Pagination MCP invalide."
                         )
@@ -166,6 +317,7 @@ class MCPClient:
             return tools
 
         except MCPClientError:
+
             raise
 
         except Exception as error:
@@ -177,7 +329,7 @@ class MCPClient:
             ) from None
 
     # ======================================
-    # VALIDATION DES OUTILS DE LECTURE
+    # VALIDATION DES ARGUMENTS
     # ======================================
 
     def _validate_read_tool(
@@ -185,87 +337,137 @@ class MCPClient:
         tool_name: str,
         arguments: dict[str, Any]
     ) -> dict[str, Any]:
-        """Verifie l'outil et ses arguments avant execution."""
 
-        # Autoriser uniquement Kubernetes READ
+        server_tools = ALLOWED_READ_TOOLS.get(
+            self.server_name
+        )
 
-        if self.server_name != "kubernetes_read":
+        if server_tools is None:
 
             raise MCPClientError(
-                "Execution autorisee uniquement "
-                "sur Kubernetes READ."
+                "Execution interdite sur ce serveur."
             )
-
-        # Verifier le nom de l'outil
 
         if (
             not isinstance(tool_name, str)
-            or tool_name not in ALLOWED_READ_TOOLS
+            or tool_name not in server_tools
         ):
 
             raise MCPClientError(
                 "Outil non autorise."
             )
 
-        # Verifier le format des arguments
-
         if not isinstance(arguments, dict):
 
             raise MCPClientError(
-                "Les arguments doivent etre "
-                "un dictionnaire."
+                "Les arguments doivent etre un dictionnaire."
             )
 
-        # Copier les arguments pour ne pas modifier
-        # le dictionnaire fourni par l'appelant
+        validated = arguments.copy()
 
-        validated_arguments = arguments.copy()
-
-        # Refuser les arguments inconnus
-
-        if (
-            set(validated_arguments)
-            - ALLOWED_READ_TOOLS[tool_name]
-        ):
+        if set(validated) - server_tools[tool_name]:
 
             raise MCPClientError(
                 "Argument non autorise."
             )
 
-        # Limiter les operations au namespace default
+        # ==================================
+        # VALIDATION KUBERNETES
+        # ==================================
 
-        namespace = validated_arguments.get(
-            "namespace",
-            "default"
-        )
+        if self.server_name == "kubernetes_read":
 
-        if (
-            not isinstance(namespace, str)
-            or namespace != "default"
-        ):
-
-            raise MCPClientError(
-                "Namespace non autorise."
+            namespace = validated.get(
+                "namespace",
+                "default"
             )
 
-        validated_arguments["namespace"] = namespace
-
-        # Verifier le nom du Deployment
-
-        if tool_name == "describe_deployment":
-
-            name = validated_arguments.get("name")
-
-            if not isinstance(name, str) or not name.strip():
+            if namespace != "default":
 
                 raise MCPClientError(
-                    "Le nom du Deployment est obligatoire."
+                    "Namespace non autorise."
                 )
 
-        return validated_arguments
+            validated["namespace"] = namespace
+
+            if tool_name == "describe_deployment":
+
+                name = validated.get("name")
+
+                if (
+                    not isinstance(name, str)
+                    or not name.strip()
+                ):
+
+                    raise MCPClientError(
+                        "Le nom du Deployment est obligatoire."
+                    )
+
+        # ==================================
+        # VALIDATION MINIO
+        # ==================================
+
+        elif self.server_name == "minio":
+
+            if tool_name != "list_buckets":
+
+                bucket = validated.get(
+                    "bucket_name",
+                    "models"
+                )
+
+                if bucket != "models":
+
+                    raise MCPClientError(
+                        "Bucket non autorise."
+                    )
+
+                validated["bucket_name"] = bucket
+
+            if tool_name == "list_objects":
+
+                prefix = validated.get("prefix", "")
+
+                if not isinstance(prefix, str):
+
+                    raise MCPClientError(
+                        "Prefixe invalide."
+                    )
+
+                if (
+                    ".." in prefix
+                    or prefix.startswith("/")
+                    or "\\" in prefix
+                    or any(ord(c) < 32 for c in prefix)
+                ):
+
+                    raise MCPClientError(
+                        "Chemin d'objet non autorise."
+                    )
+
+                validated["prefix"] = prefix
+
+            if tool_name == "get_model_metadata":
+
+                version = validated.get("version")
+
+                if (
+                    not isinstance(version, str)
+                    or not re.fullmatch(
+                        r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}",
+                        version
+                    )
+                    or ".." in version
+                ):
+
+                    raise MCPClientError(
+                        "Version du modele invalide."
+                    )
+
+        return validated
 
     # ======================================
-    # EXECUTION SECURISEE DES OUTILS READ
+    # EXECUTION SECURISEE
     # ======================================
 
     async def call_read_tool(
@@ -273,11 +475,8 @@ class MCPClient:
         tool_name: str,
         arguments: dict[str, Any]
     ) -> dict[str, Any]:
-        """Execute un outil de lecture Kubernetes autorise."""
 
-        # Validation avant toute connexion au serveur
-
-        validated_arguments = self._validate_read_tool(
+        validated = self._validate_read_tool(
             tool_name,
             arguments
         )
@@ -288,10 +487,11 @@ class MCPClient:
 
                 result = await client.call_tool(
                     tool_name,
-                    validated_arguments
+                    validated
                 )
 
         except MCPClientError:
+
             raise
 
         except Exception as error:
@@ -302,29 +502,47 @@ class MCPClient:
                 f"({type(error).__name__})."
             ) from None
 
-        # Verifier si le serveur signale une erreur
+        # Normalisation et verification du resultat
 
-        if result.is_error:
-
-            raise MCPClientError(
-                f"Le serveur a signale une erreur "
-                f"pour {tool_name}."
-            )
-
-        # Retourner le resultat dans un format exploitable
+        data = normalize_result(
+            result,
+            tool_name
+        )
 
         return {
             "server": self.server_name,
             "tool": tool_name,
-            "arguments": validated_arguments,
+            "arguments": validated,
             "success": True,
-
-            "structured_content": (
-                result.structured_content
-            ),
-
-            "content": [
-                block.model_dump(mode="json")
-                for block in result.content
-            ]
+            "data": data
         }
+
+
+# ==========================================
+# DECOUVERTE CENTRALISEE
+# ==========================================
+
+async def discover_all_tools(
+    allowed_only: bool = False
+) -> list[dict[str, Any]]:
+    """Recupere les outils des trois serveurs MCP."""
+
+    all_tools = []
+
+    for server_name in SERVERS:
+
+        client = MCPClient(server_name)
+
+        tools = await client.list_tools()
+
+        if allowed_only:
+
+            tools = [
+                tool
+                for tool in tools
+                if tool["allowed"]
+            ]
+
+        all_tools.extend(tools)
+
+    return all_tools
