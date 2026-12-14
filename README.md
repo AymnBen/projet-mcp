@@ -1,86 +1,84 @@
-# Serveur MCP MinIO - Gestion de modèles ML
+# Projet MCP — Administration MLOps
 
-Ce serveur MCP (Model Context Protocol) permet à un assistant IA d'interagir de manière sécurisée avec un stockage objet MinIO. Il est conçu pour gérer le cycle de vie des modèles d'apprentissage automatique (consultation, métadonnées, liens de téléchargement et promotion).
+**Université Mundiapolis · Cloud & IA · Projet 2 · Groupe 3**
 
-## 🛠️ Outils exposés (Tools)
+Ce projet relie un assistant IA à des outils spécialisés pour administrer un cluster Kubernetes et consulter ou promouvoir les modèles ML stockés dans MinIO. L'objectif est de privilégier des opérations structurées, contrôlées et auditées plutôt qu'un accès libre aux commandes système.
 
-Le serveur expose 6 outils, conformes aux exigences du projet :
+## Architecture
 
-1. **`list_buckets`** : Liste tous les buckets accessibles par l'utilisateur.
-2. **`list_objects`** : Liste les objets d'un bucket spécifique, avec la possibilité de filtrer par préfixe (ex: `v1/`).
-3. **`get_model_versions`** : Détecte et liste les versions de modèles disponibles (basé sur les dossiers de premier niveau).
-4. **`get_model_metadata`** : Lit et retourne le fichier `info.json` d'une version spécifique (métriques, algorithmes, etc.).
-5. **`create_presigned_url`** : Génère une URL temporaire (1 heure par défaut) pour télécharger un fichier de modèle sans exposer les identifiants.
-6. **`promote_model`** : Copie un modèle d'une version source vers une version cible. **Sécurité** : mode `dry_run=True` par défaut pour simuler l'action avant toute écriture réelle.
+```mermaid
+flowchart TD
+    U[Administrateur MLOps] --> A[Assistant IA — à intégrer]
+    A --> R["MCP Kubernetes READ :8001"]
+    A --> W["MCP Kubernetes WRITE :8002"]
+    A --> M["MCP MinIO :8003"]
+    R --> K[API Kubernetes]
+    W --> K
+    M --> S["MinIO :9000 / models"]
+    R --> PR[(PVC READ)]
+    W --> PW[(PVC WRITE)]
+    M --> PM[(PVC MinIO)]
+    U --> E[Exécuteurs locaux avec confirmation]
+    E --> K
+    E --> S
+```
 
-## 🔒 Sécurité et Architecture
+## Documentation et répartition
 
-Le serveur applique le principe du moindre privilège :
-- **Comptes dédiés** : L'application n'utilise jamais le compte root de MinIO.
-  - `mcp-reader` : Droits de lecture et listage uniquement (`s3:GetObject`, `s3:ListBucket`).
-  - `mcp-writer` : Droits de lecture et de copie (`s3:PutObject`), sans droit de suppression.
-- **Validation des entrées** : Les noms de buckets et les chemins d'objets sont validés (protection contre les traversées de répertoire `../` et les noms invalides).
-- **Audit Log** : Chaque appel d'outil (succès ou échec) est journalisé dans un fichier local `audit.log`.
-- **Gestion des secrets** : Les identifiants sont stockés dans un fichier `.env` local, qui est exclu de Git.
+| Composant | Responsable | Documentation | État |
+|---|---|---|---|
+| Kubernetes | Personne 1 | [README Kubernetes](mcp_kubernetes/README.md) | Prototype déployé et testé |
+| MinIO | Personne 2 | [README MinIO](mcp_minio/README.md) | Prototype déployé et testé |
+| Assistant IA | Personne 3 | [README Assistant](assistant/README.md) | Intégration à réaliser |
+| Sécurité MinIO | Équipe | [Analyse de menaces](security/threat-model-minio.md) | Mesures et limites documentées |
 
-## 📋 Prérequis
+Les 13 outils sont répartis entre trois instances. Les actions d'écriture exposées via MCP sont des simulations ; l'exécution réelle passe par un exécuteur local séparé et une confirmation humaine.
 
-- Python 3.12+
-- [uv](https://github.com/astral-sh/uv) (gestionnaire de paquets)
-- Un cluster Kubernetes (Minikube) avec MinIO déployé (via `kubectl port-forward svc/minio 9000:9000 9001:9001`).
-- Les comptes `mcp-reader` et `mcp-writer` créés dans MinIO avec les politiques appropriées.
+## Démarrage rapide
 
-## 🚀 Installation
+Prérequis : Python 3.12, uv, Docker, kubectl, Minikube ; un service MinIO et le bucket privé `models` initialisés avec les modèles attendus. Suivre les README spécialisés pour préparer les comptes, les Secrets Kubernetes, les images et les PVC.
 
-1. **Cloner le dépôt et se placer sur la branche** :
-   ```bash
-   git clone https://github.com/AymnBen/projet-mcp.git
-   cd projet-mcp
-   git checkout feature/minio
+```powershell
+uv sync --locked
+kubectl get deployments
+kubectl get pvc
+```
 
-2. **Installer les dépendances** :
-    ```bash
-    uv sync
+Après déploiement, ouvrir un terminal distinct pour chaque redirection :
 
-3. **Configurer l'environnement** :
-Copier le fichier d'exemple et remplir les valeurs :
+```powershell
+kubectl port-forward deployment/mcp-kubernetes-read 8001:8000
+# Dans un autre terminal :
+kubectl port-forward deployment/mcp-kubernetes-write 8002:8000
+# Dans un autre terminal :
+kubectl port-forward deployment/mcp-minio 8003:8000
+# Dans un autre terminal :
+kubectl port-forward svc/minio 9000:9000 9001:9001
+```
 
-cp .env.example .env
-Note : Ne jamais commiter le fichier .env.
+| Endpoint local | Secret d'authentification | Outils |
+|---|---|---:|
+| `http://127.0.0.1:8001/mcp` | `mcp-read-auth` | 4 |
+| `http://127.0.0.1:8002/mcp` | `mcp-write-auth` | 3 |
+| `http://127.0.0.1:8003/mcp` | `mcp-minio-auth` | 6 |
 
-4. Lancer le serveur (mode stdio) :
+Transport : Streamable HTTP, en-tête `Authorization: Bearer <token>`. Les Secrets ne doivent jamais être publiés dans Git. Ces adresses loopback nécessitent les redirections sur la machine du client ; elles ne sont pas des services réseau accessibles à distance.
 
-bash
-uv run python -m mcp_minio.server
-🐳 Conteneurisation (Docker)
-Le serveur est prêt à être déployé dans un conteneur :
+## Tests
 
-bash
-docker build -t mcp-minio-server:latest -f mcp_minio/Dockerfile .
-docker run --rm --env-file .env mcp-minio-server:latest
-🧪 Tests automatisés
-Le projet inclut des tests unitaires pour valider les cas nominaux et les cas d'abus (validation des entrées) :
+```powershell
+# Tests sans cluster ni identifiants réels
+uv run python -m pytest tests/test_kubernetes.py tests/test_minio_security.py -v
+# Tests avec MinIO local, données et identifiants configurés (voir README MinIO)
+uv run python -m pytest tests/test_minio_tools.py -v
+```
 
-bash
-uv run pytest tests/ -v
-📂 Structure du projet (partie MinIO)
-text
-mcp_minio/
-├── minio_client.py      # Création du client MinIO (lecture/écriture)
-├── server.py            # Définition du serveur MCP et des 6 outils
-├── security.py          # Validation des entrées et journal d'audit
-├── policies/            # Politiques JSON MinIO (lecture/écriture)
-├── Dockerfile           # Image Docker pour le déploiement
-└── README.md            # Ce fichier
-🤝 Intégration avec l'assistant IA (Personne 3)
-Pour intégrer ce serveur dans l'assistant IA, il suffit de configurer le client MCP (ex: Claude Desktop) pour exécuter la commande suivante :
+Résultats observés le 14 décembre 2026 avant l'ajout de la suite de sécurité complémentaire : **14 tests réussis en 5,09 s** (7 Kubernetes, 7 MinIO). Les nouveaux tests doivent être exécutés avant fusion. La CI Kubernetes existante teste le code et construit son image ; la CI MinIO complémentaire vérifie les cas de sécurité sans dépendre du cluster local et construit son image. Les tests d'intégration réels restent locaux.
 
-json
-{
-  "mcpServers": {
-    "minio-mcp": {
-      "command": "uv",
-      "args": ["run", "python", "-m", "mcp_minio.server"]
-    }
-  }
-}
+## Limites et prochaines étapes
+
+- Assistant IA, Function Calling, chat, historique et approbation depuis l'interface à intégrer par la personne 3.
+- Authentification par clés statiques, accès local HTTP : pas d'OAuth, de TLS distant ni d'identification individuelle.
+- Les audits des serveurs utilisent des PVC ; les audits des exécuteurs restent locaux.
+- La promotion MinIO ne constitue pas une transaction atomique. Ne pas lancer des promotions concurrentes vers la même destination.
+- Les tests de bout en bout du projet, le rapport et la soutenance restent collectifs.

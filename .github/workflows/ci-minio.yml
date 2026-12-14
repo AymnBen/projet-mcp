@@ -1,0 +1,26 @@
+name: MCP MinIO CI
+
+on:
+  push:
+    branches: [main, feature/integration, feature/minio]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v7
+      - run: uv python install 3.12
+      - run: uv sync --locked --python 3.12
+      - name: Tests de securite sans cluster
+        run: uv run python -m pytest tests/test_minio_security.py -v
+      - name: Construction Docker
+        run: docker build -t mcp-minio:1.0 -f mcp_minio/Dockerfile .
+      - name: Verification du conteneur
+        run: docker run --rm mcp-minio:1.0 python -c "from mcp_minio.server import server; print('MinIO MCP Docker OK')"

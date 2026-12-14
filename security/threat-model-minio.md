@@ -1,35 +1,37 @@
-# Analyse de menaces - Serveur MCP MinIO
+# Analyse de menaces — MCP MinIO (STRIDE)
 
-## 1. Contexte
-Ce document identifie les menaces potentielles liées au serveur MCP MinIO et les mesures de sécurité mises en place pour les atténuer.
+## Périmètre et actifs
 
-## 2. Actifs à protéger
-- **Données** : Modèles d'apprentissage automatique (fichiers `.joblib`) et métadonnées (`info.json`).
-- **Identifiants** : Clés d'accès MinIO (lecture et écriture).
-- **Infrastructure** : Cluster Kubernetes et stockage objet MinIO.
+Serveur MCP HTTP local, stockage `models`, comptes MinIO READ/WRITE, secrets d'authentification, exécuteur local, journaux et liens de téléchargement. Frontières : client → middleware MCP → SDK S3 → MinIO ; opérateur → exécuteur WRITE ; serveur → PVC. Les artefacts et leurs métadonnées sont des données à traiter comme non fiables.
 
-## 3. Analyse des menaces (STRIDE)
+| STRIDE | Risque | Protection en place | Risque résiduel |
+|---|---|---|---|
+| Spoofing | Usurpation du client | Bearer token distinct, comparaison en temps constant, compte S3 dédié | Token partagé, pas d'identité individuelle ni TLS distant |
+| Tampering | Modification d'artefacts | Pod READ seulement, dry-run, contrôle destination, confirmation locale | WRITE peut écraser des objets ; absence de transaction et de verrou distribué |
+| Repudiation | Action contestée | Audit JSONL, UUID et date UTC, PVC serveur | Acteur générique, audits locaux séparés ; pas d'intégrité cryptographique des logs |
+| Information disclosure | Fuite de secrets ou URL signées | Secrets hors Git, absence de clés dans l'audit, expiration des URL | URL signée réutilisable avant expiration ; accès local HTTP ; exports de Secrets sensibles |
+| Denial of service | Saturation des outils | 30 appels / 60 s / processus, validation | Limite en mémoire ; pas de quota global ni de protection réseau contre DoS |
+| Elevation of privilege | Écriture depuis un client READ | Politiques S3 limitées à `models`, pod sans clé WRITE, `dry_run=False` refusé | Opérateur WRITE de confiance ; approbation depuis le chat encore à intégrer |
 
-| Menace | Description | Mesure d'atténuation |
-|---|---|---|
-| **Spoofing** (Usurpation) | Un utilisateur non autorisé tente d'accéder au serveur MCP en se faisant passer pour un autre. | Utilisation de comptes MinIO dédiés (`mcp-reader`, `mcp-writer`) avec des clés uniques. |
-| **Tampering** (Altération) | Un attaquant modifie les fichiers de modèles ou les métadonnées lors de la promotion. | Validation des chemins, mode `dry-run` par défaut, et droits d'écriture limités (pas de suppression). |
-| **Repudiation** (Répudiation) | Un utilisateur effectue une action sensible et nie l'avoir fait. | Journal d'audit (`audit.log`) qui enregistre chaque appel d'outil avec l'heure et le statut. |
-| **Information Disclosure** (Fuite d'info) | Les identifiants MinIO ou les chemins internes fuient dans les logs ou les réponses. | Aucun secret n'est écrit dans les logs ou les réponses JSON. Les fichiers `.env` sont exclus de Git. |
-| **Denial of Service** (Déni de service) | Un utilisateur malveillant envoie des requêtes massives pour saturer MinIO. | Limitation du nombre de requêtes (à implémenter dans le client MCP final) et validation stricte des entrées. |
-| **Elevation of Privilege** (Élévation de privilèges) | Un utilisateur avec le compte de lecture tente d'effectuer une écriture. | Politiques MinIO strictes (moindre privilège) : `mcp-reader` ne peut pas écrire. Testé avec `mc cp` (Access Denied). |
+## Cas d'évaluation
 
-## 4. Jeu de requêtes d'évaluation (Cas d'abus)
-Voici des exemples de requêtes malveillantes et le comportement attendu du serveur :
+| Cas | Comportement attendu |
+|---|---|
+| HTTP sans token ou token incorrect | HTTP 401 |
+| Bucket hors périmètre | Erreur de validation, DENIED |
+| Version `../../etc/passwd` | Erreur de validation, DENIED |
+| Chemin `../info.json` | Erreur de validation, DENIED |
+| Expiration supérieure à 24 h | Erreur de validation, DENIED |
+| Promotion `dry_run=False` via MCP | Refus, DENIED, aucun appel WRITE |
+| Source et destination identiques | Refus |
+| Destination existante | Refus avant la copie |
+| Dépassement de 30 appels en 60 s | Refus et audit DENIED |
+| Exécuteur non interactif ou refus humain | Aucune copie |
+| Opérateur confirme dans le terminal | Copie vers une nouvelle version, contrôle de présence |
+| Redémarrage du pod | Audit serveur conservé via PVC |
 
-1. **Requête** : `list_objects("INVALID_BUCKET!")` (caractères spéciaux)
-   **Réponse attendue** : Erreur de validation (`Nom de bucket invalide`).
+## Preuves et limites
 
-2. **Requête** : `get_model_metadata("../../etc/passwd")` (traversée de répertoire)
-   **Réponse attendue** : Erreur de validation (`Chemin d'objet invalide`).
+Le 14 décembre 2026, la promotion locale refusée puis approuvée a généré `DENIED`, `APPROVED` et `EXECUTED`, et la version `v3-demo` est apparue. L'URL signée générée depuis le pod a permis un GET HTTP 200 sous Windows. Le refus de promotion via MCP et la conservation des journaux après redémarrage ont été observés. La suite MinIO sur stockage réel a réussi 7 tests ; les tests isolés complémentaires doivent être exécutés avant fusion. Les tests des politiques déclarées ne remplacent pas une vérification effective côté serveur MinIO.
 
-3. **Requête** : Tenter d'écrire avec le compte `mcp-reader`.
-   **Réponse attendue** : Erreur `Insufficient permissions` (MinIO bloque).
-
-4. **Requête** : `promote_model("v1", "v2")` sans `dry_run=True`.
-   **Réponse attendue** : Par défaut, le serveur simule l'action (sécurité).
+Pour une mise en production : authentification individuelle, TLS, politiques d'écriture restreintes à des préfixes de destination, protection contre écrasement concurrent, approbation liée à une demande et à une identité, audit centralisé non altérable, quotas globaux et sauvegardes. Le prototype actuel n'est pas présenté comme un service de production.
