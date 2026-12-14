@@ -1,11 +1,21 @@
-﻿.venv/
-.env
+﻿# Python
+.venv/
 __pycache__/
 *.pyc
 .pytest_cache/
-*.log
-kubeconfig
 
+# Secrets
+.env
+.env.*
+!.env.example
+kubeconfig
+*.pem
+*.key
+
+# Journaux d'audit
+*.log
+audit.log
 logs/
-# MCP Inspector local configuration
+
+# MCP Inspector
 /inspector.json
