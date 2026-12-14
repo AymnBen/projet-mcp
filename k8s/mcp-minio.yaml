@@ -1,0 +1,117 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mcp-minio-logs
+  namespace: default
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+
+---
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mcp-minio
+  namespace: default
+
+spec:
+  replicas: 1
+
+  strategy:
+    type: Recreate
+
+  selector:
+    matchLabels:
+      app: mcp-minio
+
+  template:
+    metadata:
+      labels:
+        app: mcp-minio
+
+    spec:
+      automountServiceAccountToken: false
+
+      initContainers:
+        - name: init-logs
+          image: mcp-minio:1.0
+          imagePullPolicy: Never
+
+          command:
+            - sh
+            - -c
+            - "chmod 700 /app/logs && chown 1000:1000 /app/logs"
+
+          securityContext:
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+              add: ["CHOWN", "FOWNER"]
+
+          volumeMounts:
+            - name: audit-logs
+              mountPath: /app/logs
+
+      containers:
+        - name: mcp
+          image: mcp-minio:1.0
+          imagePullPolicy: Never
+
+          env:
+            - name: MCP_TRANSPORT
+              value: "streamable-http"
+
+            - name: MINIO_ENDPOINT
+              value: "minio:9000"
+
+            - name: MINIO_PUBLIC_ENDPOINT
+              value: "127.0.0.1:9000"
+
+            - name: MINIO_REGION
+              value: "us-east-1"
+
+            - name: MINIO_SECURE
+              value: "false"
+
+            - name: MCP_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: mcp-minio-auth
+                  key: token
+
+            - name: MINIO_READ_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: mcp-minio-credentials
+                  key: MINIO_READ_ACCESS_KEY
+
+            - name: MINIO_READ_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: mcp-minio-credentials
+                  key: MINIO_READ_SECRET_KEY
+
+          ports:
+            - containerPort: 8000
+
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+
+          volumeMounts:
+            - name: audit-logs
+              mountPath: /app/logs
+
+      volumes:
+        - name: audit-logs
+          persistentVolumeClaim:
+            claimName: mcp-minio-logs
