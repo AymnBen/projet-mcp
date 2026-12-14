@@ -1,0 +1,34 @@
+name: MCP Assistant CI
+
+on:
+  push:
+    branches: [main, feature/integration, feature/assistant]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-assistant:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Installer uv
+        uses: astral-sh/setup-uv@v7
+      - name: Python 3.12
+        run: uv python install 3.12
+      - name: Dépendances verrouillées
+        run: uv sync --locked --python 3.12
+      - name: Vérifier la syntaxe
+        run: uv run python -m compileall -q assistant app.py
+      - name: Tests sans services réels
+        run: |
+          uv run python -m pytest -v \
+            tests/test_assistant_tools.py \
+            tests/test_orchestrator.py \
+            tests/test_operator_handoff.py \
+            tests/test_web_session.py
