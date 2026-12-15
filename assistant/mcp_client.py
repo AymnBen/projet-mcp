@@ -20,7 +20,10 @@ class MCPClientError(RuntimeError):
 
 SERVERS = {
     'kubernetes_read': {'url': 'http://127.0.0.1:8001/mcp', 'token_env': 'MCP_READ_KEY'},
-    'kubernetes_write': {'url': 'http://127.0.0.1:8002/mcp', 'token_env': 'MCP_WRITE_KEY'},
+    'kubernetes_write': {
+    'url': f"http://127.0.0.1:{int(os.getenv('MCP_WRITE_PORT', '8002'))}/mcp",
+    'token_env': 'MCP_WRITE_KEY'
+},
     'minio': {'url': 'http://127.0.0.1:8003/mcp', 'token_env': 'MCP_MINIO_KEY'},
 }
 ALLOWED_READ_TOOLS = {

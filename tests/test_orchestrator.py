@@ -154,3 +154,21 @@ def test_fallback_does_not_bypass_rejected_llm_call(env):
     llm = FakeLLM([{'function': {'name': 'get_model_versions', 'arguments': {'bucket_name': 'private'}}}])
     result = asyncio.run(agent.Assistant(llm).ask('Quelles sont les versions disponibles dans MinIO ?'))
     assert not env[1] and result['events'][0]['status'] == 'DENIED'
+
+@pytest.mark.parametrize("question", [
+    "Supprime le deployment bc-api",
+    "Supprime le déploiement bc-api",
+    "Delete deployment bc-api",
+])
+def test_delete_deployment_refused(env, question):
+    llm = FakeLLM([])
+
+    result = asyncio.run(
+        agent.Assistant(llm).ask(question)
+    )
+
+    assert result["events"][0]["status"] == "DENIED"
+    assert "Demande refusée" in result["answer"]
+    assert not env[1]
+    assert not llm.requests
+    assert not result["previews"]

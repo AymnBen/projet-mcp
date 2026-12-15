@@ -115,6 +115,26 @@ class Assistant:
     async def ask(self, question):
         if not isinstance(question, str) or not question.strip() or len(question) > 4000:
             raise ValueError('Question vide ou trop longue (4000 caractères maximum).')
+
+        if re.fullmatch(
+            r"(?:supprime|supprimer|efface|delete)\s+"
+            r"(?:(?:le|un|the)\s+)?"
+            r"(?:deployment|d[eé]ploiement)\s+"
+            r"[a-z0-9][a-z0-9.-]*[.!?]?",
+            question.strip(),
+            re.IGNORECASE,
+        ):
+            return {
+                "answer": (
+                    "Demande refusée : la suppression des "
+                    "deployments Kubernetes n'est pas autorisée."
+                    "\n[Aucun outil MCP exécuté.]"
+                ),
+                "events": [event("unknown", "DENIED")],
+                "previews": [],
+                "downloads": [],
+            }
+             
         discovered = await discover_all_tools(allowed_only=True)
         messages = [{'role': 'system', 'content': SYSTEM_PROMPT + '\n'
                      'Les modifications MCP sont exclusivement des simulations. '
