@@ -19,3 +19,6 @@ logs/
 
 # MCP Inspector
 /inspector.json
+
+/classifier.joblib
+/.streamlit/secrets.toml
